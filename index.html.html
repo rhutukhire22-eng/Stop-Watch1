@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Professional Stopwatch</title>
+
+<style>
+/* ---------------- Global Styles ---------------- */
+*{
+    margin:0;
+    padding:0;
+    box-sizing:border-box;
+    font-family:"Segoe UI",sans-serif;
+}
+
+/* Hide flicker during reload */
+body{visibility:hidden;}
+
+body.loaded{
+    visibility:visible;
+    min-height:100vh;
+    display:flex;
+    justify-content:center;
+    align-items:center;
+    background:linear-gradient(135deg,#0f2027,#203a43,#2c5364);
+    color:white;
+    padding:10px; /* extra padding for mobile */
+}
+
+/* Glass Card */
+.container{
+    width:90%;           /* responsive width */
+    max-width:360px;     /* perfect for laptops */
+    padding:28px;
+    border-radius:16px;
+    backdrop-filter:blur(14px);
+    background:rgba(255,255,255,0.08);
+    border:1px solid rgba(255,255,255,0.12);
+    box-shadow:0 8px 22px rgba(0,0,0,0.35);
+    text-align:center;
+    margin:0 auto;       /* horizontal centering */
+}
+
+/* Display */
+#display{
+    font-size:clamp(24px,6vw,34px); /* scales for mobile/laptop */
+    font-weight:600;
+    margin-bottom:18px;
+    letter-spacing:2px;
+}
+
+/* Buttons row */
+.controls{
+    display:flex;
+    justify-content:space-between;
+    flex-wrap:wrap;   /* wrap buttons on small screens */
+    margin-bottom:12px;
+    gap:10px;         /* spacing between buttons */
+}
+
+button{
+    flex:1 1 22%;           /* scales and shrinks for mobile */
+    max-width:60px;         /* keeps button small on laptops */
+    aspect-ratio:1/1;       /* perfectly square */
+    border-radius:50%;
+    border:none;
+    cursor:pointer;
+    font-size:clamp(10px,2vw,12px);
+    color:white;
+    transition:0.2s;
+}
+
+button:hover{transform:scale(1.07);}
+
+/* Subtle colors */
+#start{background:rgba(76,175,80,0.55);}
+#lap{background:rgba(70,130,180,0.55);}
+#pause{background:rgba(255,193,7,0.55);}
+#reset{background:rgba(220,53,69,0.55);}
+
+/* Laps */
+.laps{
+    max-height:170px;
+    overflow-y:auto;
+    text-align:left;
+    font-size:clamp(11px,3vw,13px);
+    margin-top:6px;
+    padding-right:4px; /* prevent scrollbar overlap */
+}
+
+.lap{
+    padding:6px 10px;
+    border-radius:6px;
+    margin-bottom:4px;
+    background:rgba(255,255,255,0.08);
+}
+
+.fastest{background:rgba(0,200,0,0.25);}
+.slowest{background:rgba(200,0,0,0.25);}
+
+/* Toggle */
+.toggle{
+    font-size:clamp(11px,3vw,13px);
+    cursor:pointer;
+    opacity:0.85;
+    margin-top:6px;
+}
+
+/* Light mode */
+.light{
+    background:#eef1f4 !important;
+    color:#222;
+}
+
+.light .container{
+    background:rgba(255,255,255,0.65);
+    border:1px solid rgba(0,0,0,0.08);
+    box-shadow:0 6px 18px rgba(0,0,0,0.15);
+}
+
+.light button{color:#222;}
+.light #start{background:rgba(76,175,80,0.35);}
+.light #lap{background:rgba(70,130,180,0.35);}
+.light #pause{background:rgba(255,193,7,0.35);}
+.light #reset{background:rgba(220,53,69,0.35);}
+.light .lap{background:rgba(0,0,0,0.05);}
+
+/* Scrollbar for Laps */
+.laps::-webkit-scrollbar {
+    width: 6px;
+}
+
+.laps::-webkit-scrollbar-thumb {
+    background-color: rgba(255, 255, 255, 0.3);
+    border-radius: 3px;
+}
+
+.laps::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+/* ---------------- Mobile Specific Tweaks ---------------- */
+@media (max-width:360px){
+    .controls {
+        gap:8px;
+    }
+    button {
+        flex:1 1 40%; /* shrink buttons more on tiny screens */
+        max-width:none;
+    }
+    #display{
+        letter-spacing:1px;
+    }
+}
+</style>
+</head>
+
+<body>
+
+<div class="container">
+<div id="display">00:00:00.000</div>
+
+<div class="controls">
+<button id="start">Start</button>
+<button id="lap">Lap</button>
+<button id="pause">Pause</button>
+<button id="reset">Reset</button>
+</div>
+
+<div class="toggle" onclick="toggleMode()">Toggle Dark / Light</div>
+<div class="laps" id="laps"></div>
+</div>
+
+<script>
+let startTime=0;
+let elapsed=0;
+let interval=null;
+let laps=[];
+let lastLapTime=0;
+
+const display=document.getElementById("display");
+const lapsDiv=document.getElementById("laps");
+
+/* Format time */
+function format(ms){
+    let msPart=ms%1000;
+    let s=Math.floor(ms/1000)%60;
+    let m=Math.floor(ms/60000)%60;
+    let h=Math.floor(ms/3600000);
+    return `${String(h).padStart(2,"0")}:${String(m).padStart(2,"0")}:${String(s).padStart(2,"0")}.${String(msPart).padStart(3,"0")}`;
+}
+
+/* Restore after refresh */
+window.onload=()=>{
+    document.body.classList.add("loaded");
+
+    const saved=JSON.parse(sessionStorage.getItem("stopwatch"));
+    if(saved){
+        elapsed=saved.elapsed||0;
+        laps=saved.laps||[];
+        lastLapTime=saved.lastLap||0;
+
+        display.textContent=format(elapsed);
+        renderLaps();
+
+        if(saved.running){
+            startTime=Date.now()-elapsed;
+            interval=setInterval(update,10);
+        }
+    }
+};
+
+/* Update */
+function update(){
+    elapsed=Date.now()-startTime;
+    display.textContent=format(elapsed);
+
+    sessionStorage.setItem("stopwatch",JSON.stringify({
+        elapsed:elapsed,
+        running:true,
+        laps:laps,
+        lastLap:lastLapTime
+    }));
+}
+
+/* Start */
+document.getElementById("start").onclick=()=>{
+    if(interval)return;
+    startTime=Date.now()-elapsed;
+    interval=setInterval(update,10);
+};
+
+/* Pause */
+document.getElementById("pause").onclick=()=>{
+    clearInterval(interval);
+    interval=null;
+
+    sessionStorage.setItem("stopwatch",JSON.stringify({
+        elapsed:elapsed,
+        running:false,
+        laps:laps,
+        lastLap:lastLapTime
+    }));
+};
+
+/* Reset */
+document.getElementById("reset").onclick=()=>{
+    clearInterval(interval);
+    interval=null;
+    elapsed=0;
+    laps=[];
+    lastLapTime=0;
+    display.textContent="00:00:00.000";
+    lapsDiv.innerHTML="";
+    sessionStorage.removeItem("stopwatch");
+};
+
+/* Lap */
+document.getElementById("lap").onclick=()=>{
+    if(!interval)return;
+
+    let lapTime=elapsed-lastLapTime;
+    lastLapTime=elapsed;
+    laps.push(lapTime);
+
+    renderLaps();
+
+    sessionStorage.setItem("stopwatch",JSON.stringify({
+        elapsed:elapsed,
+        running:true,
+        laps:laps,
+        lastLap:lastLapTime
+    }));
+};
+
+/* Render laps */
+function renderLaps(){
+    lapsDiv.innerHTML="";
+    if(laps.length===0)return;
+
+    let fastest=Math.min(...laps);
+    let slowest=Math.max(...laps);
+
+    laps.slice().reverse().forEach((lapTime,i)=>{
+        let idx=laps.length-i;
+        let div=document.createElement("div");
+        div.className="lap";
+        if(lapTime===fastest)div.classList.add("fastest");
+        if(lapTime===slowest)div.classList.add("slowest");
+
+        let split=laps.slice(0,idx).reduce((a,b)=>a+b,0);
+        div.textContent=`Lap ${idx} | Lap: ${format(lapTime)} | Split: ${format(split)}`;
+        lapsDiv.appendChild(div);
+    });
+}
+
+/* Theme toggle */
+function toggleMode(){
+    document.body.classList.toggle("light");
+}
+
+/* Save silently when page is hidden (no popup) */
+window.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") {
+        localStorage.setItem("elapsed", elapsed);
+        localStorage.setItem("running", interval ? "true" : "false");
+    }
+});
+</script>
+
+</body>
+</html>
